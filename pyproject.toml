@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codeguardian"
+version = "0.1.0"
+description = "CodeGuardian AI - agentic code review, vulnerability scanning and PR security gate (MCP + A2A + RAG on Azure)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2.6",
+    "httpx>=0.27",
+    "langgraph>=0.2",
+    "langgraph-checkpoint-sqlite>=2.0",
+    "jinja2>=3.1",
+    "reportlab>=4.0",
+    "openai>=1.40",
+    "mcp>=1.2",
+]
+
+[project.optional-dependencies]
+azure = [
+    "azure-identity>=1.15",
+    "azure-cosmos>=4.5",
+    "azure-storage-blob>=12.19",
+    "azure-search-documents>=11.4",
+    "azure-monitor-opentelemetry>=1.2",
+]
+analysis = ["bandit>=1.7", "pip-audit>=2.7", "ruff>=0.4"]
+dev = ["pytest>=8", "ruff>=0.4"]
+
+[project.scripts]
+codeguardian = "codeguardian.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["seeded_repo"]
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I"]
+ignore = ["E501"]

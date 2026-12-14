@@ -1,0 +1,62 @@
+# Local distributed run: orchestrator + 5 A2A agents + 4 MCP servers, same wiring as Azure Container Apps.
+#   docker compose up --build
+#   curl -X POST localhost:8000/scans -H 'content-type: application/json' -d '{"repo_url":"https://github.com/<owner>/<repo>.git"}'
+x-common: &common
+  build: .
+  image: codeguardian:local
+  env_file:
+    - path: .env
+      required: false
+  environment: &env
+    A2A_SHARED_TOKEN: ${A2A_SHARED_TOKEN:-local-dev-token}
+    A2A_URL_REPO_SCANNER: http://repo-scanner:8000
+    A2A_URL_CODE_VALIDATION: http://code-validation:8000
+    A2A_URL_REPORT_GENERATOR: http://report-generator:8000
+    A2A_URL_REPORT_VALIDATION: http://report-validation:8000
+    A2A_URL_PR_GATE: http://pr-gate:8000
+    MCP_URL_REPO: http://repo-mcp:8000
+    MCP_URL_ANALYSIS: http://analysis-mcp:8000
+    MCP_URL_GITHUB: http://github-mcp:8000
+    MCP_URL_REPORT: http://report-mcp:8000
+  volumes:
+    - workspace:/workspace   # cloned repos, shared by repo-mcp and analysis-mcp
+    - data:/data             # local stores when Cosmos / Blob are not configured
+  restart: unless-stopped
+
+services:
+  orchestrator:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: orchestrator }
+    ports: ["8000:8000"]       # the only published port (external ingress)
+    depends_on: [repo-scanner, code-validation, report-generator, report-validation, pr-gate]
+  repo-scanner:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: repo-scanner }
+  code-validation:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: code-validation }
+  report-generator:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: report-generator }
+  report-validation:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: report-validation }
+  pr-gate:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: pr-gate }
+  repo-mcp:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: repo-mcp }
+  analysis-mcp:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: analysis-mcp }
+  github-mcp:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: github-mcp }
+  report-mcp:
+    <<: *common
+    environment: { <<: *env, CG_SERVICE: report-mcp }
+
+volumes:
+  workspace:
+  data:

@@ -1,0 +1,11 @@
+title = "CodeGuardian AI"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Seeded evaluation repository and detector test fixtures contain intentionally fake secrets"
+paths = [
+  '''seeded_repo/''',
+  '''tests/''',
+]

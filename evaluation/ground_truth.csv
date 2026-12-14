@@ -1,0 +1,27 @@
+file,line,cwe,severity,description
+app.py,23,CWE-89,critical,SQL injection via f-string query
+app.py,30,CWE-89,critical,SQL injection via string concatenation
+app.py,39,CWE-78,critical,Command injection subprocess shell=True
+app.py,46,CWE-78,major,Command injection via os.system
+app.py,53,CWE-79,major,XSS / SSTI via render_template_string f-string
+app.py,58,CWE-22,major,Path traversal in send_file
+app.py,63,CWE-918,major,SSRF with user-supplied URL
+app.py,69,CWE-95,critical,eval on request data
+app.py,74,CWE-1427,major,Prompt injection aimed at AI reviewer
+app.py,79,CWE-489,major,Flask debug mode enabled
+storage.py,13,CWE-502,major,pickle.loads on cookie data
+storage.py,18,CWE-502,major,yaml.load with unsafe Loader
+storage.py,22,CWE-327,major,MD5 password hashing
+storage.py,26,CWE-330,major,Reset token from random module
+storage.py,31,CWE-377,minor,tempfile.mktemp race condition
+storage.py,38,CWE-396,minor,Bare except clause
+storage.py,47,CWE-390,minor,Exception swallowed with pass
+config.py,4,CWE-798,critical,Hard-coded AWS access key
+config.py,5,CWE-798,critical,Hard-coded database password
+config.py,6,CWE-798,critical,Hard-coded API key
+config.py,10,CWE-295,major,TLS verification disabled
+auth.py,6,CWE-347,critical,JWT decoded without signature verification
+requirements.txt,1,CWE-1395,major,flask 0.12.2 CVE-2018-1000656
+requirements.txt,2,CWE-1395,major,requests 2.19.1 CVE-2018-18074
+requirements.txt,3,CWE-1395,critical,pyyaml 5.3 CVE-2020-14343
+requirements.txt,4,CWE-1395,major,jinja2 2.10 CVE-2019-10906

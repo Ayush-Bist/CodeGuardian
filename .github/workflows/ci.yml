@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write   # OIDC login to Azure (no stored cloud credentials)
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dev,analysis]"
+      - name: Lint
+        run: ruff check src tests evaluation
+      - name: Unit + workflow tests
+        run: pytest -q
+      - name: Seeded-repo evaluation (recall >= 80%, false positives <= 20%)
+        run: python evaluation/evaluate.py
+
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks (secret scan)
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
+      - name: Semgrep (SAST)
+        run: |
+          pip install semgrep
+          semgrep scan --config auto --severity ERROR --error --metrics=off --exclude seeded_repo --exclude tests src
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, scan]
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      RG: rg-codeguardian
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Build image in ACR and roll out every container app
+        run: |
+          ACR=$(az acr list -g "$RG" --query '[0].name' -o tsv)
+          SERVER=$(az acr show -n "$ACR" --query loginServer -o tsv)
+          az acr build -r "$ACR" -t "codeguardian:${GITHUB_SHA::7}" -t codeguardian:latest .
+          for app in $(az containerapp list -g "$RG" --query '[].name' -o tsv); do
+            az containerapp update -g "$RG" -n "$app" --image "$SERVER/codeguardian:${GITHUB_SHA::7}" -o none
+            echo "updated $app"
+          done

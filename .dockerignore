@@ -1,0 +1,12 @@
+.venv
+.git
+.codeguardian
+**/__pycache__
+.pytest_cache
+.ruff_cache
+reports
+seeded_repo
+tests
+evaluation
+*.png
+.env
