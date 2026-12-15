@@ -13,7 +13,17 @@ from ..a2a.protocol import AgentCard, AgentSkill
 from ..config import get_settings
 from ..rag.chunker import cwe_catalog
 from ..reporting.render import RENDERERS
-from ..schema import Citation, Finding, FindingStatus, Report, ReportDefect, ScanMode, dump, severity_counts
+from ..schema import (
+    Category,
+    Citation,
+    Finding,
+    FindingStatus,
+    Report,
+    ReportDefect,
+    ScanMode,
+    dump,
+    severity_counts,
+)
 from ..security import mask_secrets
 from .common import agent_llm
 
@@ -55,7 +65,48 @@ def _merge(findings: list[Finding]) -> list[Finding]:
         winner.confidence = max(keep.confidence, f.confidence)
         winner.fix = winner.fix or keep.fix or f.fix
         merged[key] = winner
-    return list(merged.values())
+    return _merge_same_line(list(merged.values()))
+
+
+def _merge_same_line(findings: list[Finding]) -> list[Finding]:
+    """Different tools label one defect with different CWEs (CWE-89 vs CWE-704 for the same SQL string).
+    Findings on the same file and line collapse into one: the curated built-in rule wins, otherwise the
+    most severe and confident finding; every tool that flagged the line is kept in `tools`."""
+    groups: dict[tuple[str, int], list[Finding]] = {}
+    for f in findings:
+        groups.setdefault((f.evidence.file_path, f.evidence.line_start), []).append(f)
+    out = []
+    for group in groups.values():
+        primary = max(group, key=lambda f: (f.tool == "builtin", f.tool != "llm", f.severity.rank, f.confidence))
+        primary.tools = sorted({t for f in group for t in (f.tools or [f.tool])})
+        primary.confidence = max(f.confidence for f in group)
+        primary.fix = primary.fix or next((f.fix for f in group if f.fix), "")
+        out.append(primary)
+    return _fold_nearby_into_builtin(out)
+
+
+def _fold_nearby_into_builtin(findings: list[Finding]) -> list[Finding]:
+    """Taint analysers (Semgrep) report where untrusted input enters, built-in rules where it is used:
+    an external finding with the same CWE within NEARBY_LINES of a built-in finding is the same defect.
+    Built-in findings never fold into each other (three secrets on adjacent lines stay three), and
+    dependency/secret findings never fold: each requirements line or credential is its own defect."""
+    anchors = [f for f in findings if f.tool == "builtin"]
+    out = []
+    for f in findings:
+        anchor = None
+        if f.tool not in ("builtin", "llm") and f.cwe and f.category not in UNFOLDABLE:
+            anchor = next((a for a in anchors if a.cwe == f.cwe and a.evidence.file_path == f.evidence.file_path
+                           and abs(a.evidence.line_start - f.evidence.line_start) <= NEARBY_LINES), None)
+        if anchor is None:
+            out.append(f)
+            continue
+        anchor.tools = sorted(set(anchor.tools or [anchor.tool]) | set(f.tools or [f.tool]))
+        anchor.confidence = max(anchor.confidence, f.confidence)
+    return out
+
+
+NEARBY_LINES = 2
+UNFOLDABLE = {Category.DEPENDENCY, Category.SECRET}
 
 
 def _enrich(f: Finding, llm, explain_budget: list[int]) -> None:

@@ -55,3 +55,18 @@ def test_budget():
     b.reserve_call()
     with pytest.raises(BudgetExceeded):
         b.reserve_call()
+
+
+def test_llm_provider_selection(monkeypatch):
+    from codeguardian.config import GROQ_BASE_URL, get_settings
+
+    get_settings.cache_clear()
+    assert get_settings().llm_provider is None
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    get_settings.cache_clear()
+    s = get_settings()
+    assert (s.llm_provider, s.llm_base_url, s.embeddings_enabled) == ("openai-compatible", GROQ_BASE_URL, False)
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com/")
+    get_settings.cache_clear()
+    assert get_settings().llm_provider == "azure"  # Azure wins when both are configured
+    get_settings.cache_clear()

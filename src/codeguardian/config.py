@@ -16,6 +16,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 AGENT_NAMES = ("repo_scanner", "code_validation", "report_generator", "report_validation", "pr_gate")
 MCP_SERVER_NAMES = ("repo", "analysis", "github", "report")
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile"
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -53,6 +55,10 @@ class Settings:
     azure_openai_api_version: str = "2024-10-21"
     azure_openai_chat_deployment: str = "gpt-4o"
     azure_openai_embedding_deployment: str = "text-embedding-3-small"
+    # Any OpenAI-compatible chat API (e.g. Groq) - used only when Azure OpenAI is not configured.
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_chat_model: str | None = None
 
     # Azure AI Search (hybrid vector + keyword)
     azure_search_endpoint: str | None = None
@@ -97,12 +103,27 @@ class Settings:
 
     # Behaviour
     allow_local_repos: bool = True
-    semgrep_config: str = "auto"
+    semgrep_config: str = "p/python"
+    analysers: tuple[str, ...] | None = None  # None = every installed analyser
     appinsights_connection_string: str | None = None
 
     @property
+    def llm_provider(self) -> str | None:
+        """'azure' (preferred), 'openai-compatible' (e.g. Groq), or None = deterministic path only."""
+        if self.azure_openai_endpoint:
+            return "azure"
+        if self.llm_api_key and self.llm_base_url:
+            return "openai-compatible"
+        return None
+
+    @property
     def llm_enabled(self) -> bool:
-        return bool(self.azure_openai_endpoint)
+        return self.llm_provider is not None
+
+    @property
+    def embeddings_enabled(self) -> bool:
+        """Only Azure OpenAI serves embeddings; otherwise the local hashing embedder is used."""
+        return self.llm_provider == "azure"
 
     @property
     def checkpoint_db(self) -> Path:
@@ -128,6 +149,9 @@ def get_settings() -> Settings:
         azure_openai_endpoint=_env("AZURE_OPENAI_ENDPOINT"),
         azure_openai_api_key=_env("AZURE_OPENAI_API_KEY"),
         azure_openai_api_version=_env("AZURE_OPENAI_API_VERSION", "2024-10-21"),
+        llm_base_url=_env("LLM_BASE_URL") or (GROQ_BASE_URL if _env("GROQ_API_KEY") else None),
+        llm_api_key=_env("LLM_API_KEY") or _env("GROQ_API_KEY"),
+        llm_chat_model=_env("LLM_CHAT_MODEL") or _env("GROQ_MODEL") or (GROQ_DEFAULT_MODEL if _env("GROQ_API_KEY") else None),
         azure_openai_chat_deployment=_env("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o"),
         azure_openai_embedding_deployment=_env("AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small"),
         azure_search_endpoint=_env("AZURE_SEARCH_ENDPOINT"),
@@ -160,7 +184,8 @@ def get_settings() -> Settings:
         agent_timeout_s=_int("CG_AGENT_TIMEOUT_S", 600),
         max_report_retries=_int("CG_MAX_REPORT_RETRIES", 2),
         allow_local_repos=_bool("CG_ALLOW_LOCAL_REPOS", True),
-        semgrep_config=_env("CG_SEMGREP_CONFIG", "auto"),
+        semgrep_config=_env("CG_SEMGREP_CONFIG", "p/python"),
+        analysers=tuple(a.strip() for a in _env("CG_ANALYSERS").split(",") if a.strip()) if _env("CG_ANALYSERS") else None,
         appinsights_connection_string=_env("APPLICATIONINSIGHTS_CONNECTION_STRING"),
     )
     settings.data_dir.mkdir(parents=True, exist_ok=True)

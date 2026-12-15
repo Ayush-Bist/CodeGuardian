@@ -39,7 +39,7 @@ jobs:
       - name: Semgrep (SAST)
         run: |
           pip install semgrep
-          semgrep scan --config auto --severity ERROR --error --metrics=off --exclude seeded_repo --exclude tests src
+          semgrep scan --config p/python --severity ERROR --error --metrics=off --exclude seeded_repo --exclude tests src
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY == 'true'

@@ -10,3 +10,4 @@ tests
 evaluation
 *.png
 .env
+.tools

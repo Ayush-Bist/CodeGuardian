@@ -86,3 +86,43 @@ def test_a2a_shared_token_enforced(monkeypatch):
     body = {"jsonrpc": "2.0", "id": "1", "method": "tasks/send", "params": {"skill": "nope"}}
     assert client.post("/a2a", json=body).status_code == 401
     assert client.post("/a2a", json=body, headers={"Authorization": "Bearer internal-token"}).status_code == 200
+
+
+def test_same_defect_from_several_tools_merges_into_one_finding():
+    def mk(tool, rule, cwe, severity):
+        return Finding(rule_id=rule, title=rule, description=rule, severity=severity, category=Category.VULNERABILITY,
+                       cwe=cwe, tool=tool, evidence=Evidence(file_path="app.py", line_start=23, snippet="q"))
+
+    merged = report_generator._merge([mk("builtin", "CG-PY-SQLI", "CWE-89", Severity.CRITICAL),
+                                      mk("semgrep", "semgrep:tainted-sql-string", "CWE-704", Severity.MAJOR),
+                                      mk("bandit", "bandit:B608", "CWE-89", Severity.MAJOR)])
+    assert len(merged) == 1
+    assert merged[0].rule_id == "CG-PY-SQLI" and merged[0].tools == ["bandit", "builtin", "semgrep"]
+
+
+def test_informational_import_advisories_are_rejected():
+    f = Finding(rule_id="bandit:B404", title="subprocess import", description="", severity=Severity.MINOR,
+                category=Category.VULNERABILITY, cwe="CWE-78", tool="bandit",
+                evidence=Evidence(file_path="app.py", line_start=1, snippet="import subprocess"))
+    assert "informational" in code_validation._known_false_positive(f, "import subprocess", is_test=False)
+
+
+def test_taint_source_report_folds_into_builtin_sink_but_builtins_stay_separate():
+    def mk(tool, rule, line, cwe="CWE-89", category=Category.VULNERABILITY):
+        return Finding(rule_id=rule, title=rule, description=rule, severity=Severity.CRITICAL, category=category,
+                       cwe=cwe, tool=tool, evidence=Evidence(file_path="app.py", line_start=line, snippet="x"))
+
+    merged = report_generator._merge([mk("builtin", "CG-PY-SQLI", 23), mk("semgrep", "semgrep:sqli", 21)])
+    assert [(f.rule_id, f.tools) for f in merged] == [("CG-PY-SQLI", ["builtin", "semgrep"])]
+
+    secrets = [mk("builtin", f"CG-SECRET-{n}", n, "CWE-798", Category.SECRET) for n in (4, 5, 6)]
+    assert len(report_generator._merge(secrets)) == 3
+
+
+def test_adjacent_dependency_findings_never_fold():
+    def dep(tool, line, pkg):
+        return Finding(rule_id=f"{tool}:{pkg}", title=pkg, description=pkg, severity=Severity.MAJOR,
+                       category=Category.DEPENDENCY, cwe="CWE-1395", tool=tool,
+                       evidence=Evidence(file_path="requirements.txt", line_start=line, snippet=pkg))
+
+    assert len(report_generator._merge([dep("builtin", 4, "jinja2"), dep("pip-audit", 5, "pyjwt")])) == 2

@@ -198,7 +198,7 @@ class AzureSearchIndex:
 
 
 def _azure_ready(settings: Settings) -> bool:
-    return bool(settings.azure_search_endpoint and settings.llm_enabled)
+    return bool(settings.azure_search_endpoint and settings.embeddings_enabled)
 
 
 def build_knowledge_index(settings: Settings):

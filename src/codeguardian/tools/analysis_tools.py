@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -24,10 +26,21 @@ SEVERITY_MAP = {
     "semgrep": {"ERROR": "critical", "WARNING": "major", "INFO": "minor"},
     "bandit": {"HIGH": "critical", "MEDIUM": "major", "LOW": "minor"},
 }
-RUFF_SELECT = "F821,F811,F823,B006,B008,B015,B018,E722"
+BANDIT_SECRET_RULES = {"B105", "B106", "B107"}
+RUFF_SELECT ="F821,F811,F823,B006,B008,B015,B018,E722"
+
+
+def _which(name: str) -> str | None:
+    """Find an analyser on PATH, next to the running interpreter (an un-activated virtualenv), or in an
+    isolated tool environment under .tools/<name>/ (semgrep pins dependencies that clash with ours)."""
+    from ..config import PROJECT_ROOT
+
+    extra = [Path(sys.executable).parent, *(PROJECT_ROOT / ".tools").glob("*/Scripts"), *(PROJECT_ROOT / ".tools").glob("*/bin")]
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(str(p) for p in extra))
 
 
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    cmd = [_which(cmd[0]) or cmd[0], *cmd[1:]]
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
                           timeout=get_settings().tool_timeout_s, check=False)
 
@@ -63,7 +76,9 @@ def _mk(root, rel, line, *, rule_id, title, severity, category, cwe=None, owasp=
 def _semgrep(root: Path, files: list[str]) -> list[dict]:
     proc = _run(["semgrep", "scan", "--config", get_settings().semgrep_config, "--json", "--quiet",
                  "--metrics=off", "--disable-version-check", *files], root)
-    data = json.loads(proc.stdout or "{}")
+    if not proc.stdout.strip():
+        raise RuntimeError((proc.stderr.strip().splitlines() or ["semgrep produced no output"])[-1][:200])
+    data = json.loads(proc.stdout)
     out = []
     for r in data.get("results", []):
         meta = r.get("extra", {}).get("metadata", {})
@@ -86,9 +101,12 @@ def _bandit(root: Path, files: list[str]) -> list[dict]:
     out = []
     for r in data.get("results", []):
         cwe = r.get("issue_cwe", {}).get("id")
+        cwe_id, category = (f"CWE-{cwe}" if cwe else None), "vulnerability"
+        if r["test_id"] in BANDIT_SECRET_RULES:  # hardcoded password: same class as the secret scanners
+            cwe_id, category = "CWE-798", "secret"
         out.append(_mk(root, _rel(root, r["filename"]), r["line_number"], rule_id=f"bandit:{r['test_id']}",
                        title=r["issue_text"][:160], severity=SEVERITY_MAP["bandit"].get(r["issue_severity"], "minor"),
-                       category="vulnerability", cwe=f"CWE-{cwe}" if cwe else None, tool="bandit",
+                       category=category, cwe=cwe_id, tool="bandit",
                        confidence={"HIGH": 0.9, "MEDIUM": 0.7, "LOW": 0.5}.get(r.get("issue_confidence"), 0.6)))
     return out
 
@@ -156,6 +174,8 @@ def run_static_analysis(repo_path: str, files: list[str] | None = None, tools: l
     targets = [f for f in (files or list(inventory)) if f in inventory]
     findings: list[dict] = []
     tools_run, errors = ["builtin"], []
+    if tools is None:
+        tools = get_settings().analysers
 
     for rel in targets:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
@@ -164,7 +184,7 @@ def run_static_analysis(repo_path: str, files: list[str] | None = None, tools: l
     for name, runner in EXTERNAL.items():
         if tools is not None and name not in tools:
             continue
-        if shutil.which(name) is None:
+        if _which(name) is None:
             continue
         try:
             findings.extend(runner(root, targets))
@@ -177,7 +197,7 @@ def run_static_analysis(repo_path: str, files: list[str] | None = None, tools: l
 
 
 def available_tools() -> dict[str, Any]:
-    return {"builtin": True, **{name: shutil.which(name) is not None for name in EXTERNAL}}
+    return {"builtin": True, **{name: _which(name) is not None for name in EXTERNAL}}
 
 
 TOOLS = {"run_static_analysis": run_static_analysis, "available_tools": available_tools}

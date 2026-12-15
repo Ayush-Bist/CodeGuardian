@@ -55,7 +55,7 @@ def create_app(service: ScanService | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict:
-        return {"status": "ok", "llm": settings.llm_enabled,
+        return {"status": "ok", "llm": settings.llm_provider or False,
                 "remote_agents": sorted(settings.agent_urls), "remote_mcp": sorted(settings.mcp_urls)}
 
     @app.post("/webhooks/github", status_code=202)

@@ -1,6 +1,8 @@
-"""Azure OpenAI client (chat + embeddings) with budgets, JSON output and keyless auth.
+"""LLM client (chat + embeddings) with budgets, JSON output and keyless auth.
 
-When AZURE_OPENAI_ENDPOINT is not set, `enabled` is False and every agent falls back to its
+Azure OpenAI is preferred. Without it, any OpenAI-compatible chat API (LLM_BASE_URL + LLM_API_KEY,
+or just GROQ_API_KEY) serves chat; embeddings then stay local. With neither, `enabled` is False and
+every agent falls back to its
 deterministic path (static analysis + rules). Nothing in the pipeline depends on the LLM being up:
 the LLM adds coverage and explanations, the code makes the decisions."""
 
@@ -30,6 +32,13 @@ def _azure_client(endpoint: str, api_key: str | None, api_version: str, client_i
     return AzureOpenAI(azure_endpoint=endpoint, azure_ad_token_provider=provider, api_version=api_version)
 
 
+@lru_cache(maxsize=4)
+def _compatible_client(base_url: str, api_key: str):
+    from openai import OpenAI
+
+    return OpenAI(base_url=base_url, api_key=api_key)
+
+
 class LLMClient:
     def __init__(self, settings: Settings, budget: Budget | None = None):
         self.settings = settings
@@ -41,7 +50,14 @@ class LLMClient:
 
     def _client(self):
         s = self.settings
+        if s.llm_provider == "openai-compatible":
+            return _compatible_client(s.llm_base_url, s.llm_api_key)
         return _azure_client(s.azure_openai_endpoint, s.azure_openai_api_key, s.azure_openai_api_version, s.azure_client_id)
+
+    @property
+    def chat_model(self) -> str:
+        s = self.settings
+        return s.llm_chat_model if s.llm_provider == "openai-compatible" else s.azure_openai_chat_deployment
 
     def chat_json(self, system: str, user: str, max_tokens: int = 1500) -> dict[str, Any] | None:
         """One JSON-mode completion. Returns None when disabled, over budget or on any failure."""
@@ -54,7 +70,7 @@ class LLMClient:
             return None
         try:
             response = self._client().chat.completions.create(
-                model=self.settings.azure_openai_chat_deployment,
+                model=self.chat_model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 response_format={"type": "json_object"},
                 temperature=0,
@@ -71,7 +87,7 @@ class LLMClient:
             return None
 
     def embed(self, texts: list[str]) -> list[list[float]] | None:
-        if not self.enabled or not texts:
+        if not self.settings.embeddings_enabled or not texts:
             return None
         try:
             response = self._client().embeddings.create(

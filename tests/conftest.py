@@ -20,6 +20,8 @@ def isolated_env(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CG_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "test-webhook-secret")
+    # Deterministic: results must not depend on which analyser binaries this machine has installed.
+    monkeypatch.setenv("CG_ANALYSERS", "builtin")
     from codeguardian import runtime
 
     runtime.reset()

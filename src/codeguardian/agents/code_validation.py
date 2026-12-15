@@ -53,7 +53,14 @@ CONFIRM_PROMPT = (
 )
 
 
+# Advisory rules that flag an import or a generic API, not a vulnerable call. The dangerous call site
+# (shell=True, pickle.loads, ...) is reported by its own rule, so these add noise without new signal.
+INFORMATIONAL_RULES = {"bandit:B403", "bandit:B404", "bandit:B603", "bandit:B607"}
+
+
 def _known_false_positive(f: Finding, line: str, is_test: bool) -> str | None:
+    if f.rule_id in INFORMATIONAL_RULES:
+        return "informational import/API advisory; the vulnerable call site is reported by its own rule"
     if is_test and f.category == Category.SECRET:
         return "credential-like literal in test fixture"
     if f.cwe in ("CWE-327", "CWE-328") and "usedforsecurity=False" in line.replace(" ", ""):
